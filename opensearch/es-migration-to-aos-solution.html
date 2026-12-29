@@ -489,6 +489,7 @@ GET _plugins/_ism/policies</code><button class="copy-btn" type="button">复制</
       <h3>6.5 第三跳：OpenSearch 2.19 → OpenSearch 3.7</h3>
       <ol>
         <li>确认不存在任何由 Elasticsearch 7.10 或 OpenSearch 1.x 创建的索引；包括隐藏、关闭、UltraWarm 和冷存储索引。</li>
+        <li>单独检查 Dashboards 使用的旧版 <code>.kibana*</code> 索引，按 <a href="#legacy-kibana">6.6 节</a>处理预检查命中的不兼容索引。</li>
         <li>处理 3.x 不兼容索引设置，例如已废弃的部分 k-NN 设置；以 AWS 升级预检查清单为准。</li>
         <li>清理手工快照仓库中与 3.x 不兼容的旧版本快照；为最终升级保留经验证的 2.19 恢复点。</li>
         <li>验证 Dashboards 对象和 3.x 行为变化，特别是旧可视化、Notebook、SQL 和系统索引访问。</li>
@@ -497,6 +498,16 @@ GET _plugins/_ism/policies</code><button class="copy-btn" type="button">复制</
       <div class="gate">
         <strong>最终准入门：</strong>AWS 升级资格检查通过 + 旧创建版本索引为零 + 2.19 快照验证成功 + 应用 3.7 回归通过 + 容量与监控就绪。
       </div>
+
+      <h3 id="legacy-kibana">6.6 处理旧版 .kibana 索引</h3>
+      <p>从 Elasticsearch 7.10 经 OpenSearch 1.3 升到 2.19 后，Dashboards 使用的 <code>.kibana*</code> 索引可能仍保留旧创建版本，导致 3.x 升级预检查报出 <code>Incompatible indexes</code>。即使业务索引已重建或按 ISM 淘汰，这些索引仍需单独检查。</p>
+      <ol>
+        <li><strong>确认范围。</strong>在 2.19 上运行 3.x 升级预检查，结合索引创建版本和实际别名指向，盘点全局及各租户的 <code>.kibana*</code> 物理索引。检查范围应覆盖隐藏索引，并以预检查列出的不兼容索引为准。</li>
+        <li><strong>备份并验证恢复。</strong>保留可恢复的快照，导出各受影响租户的 Dashboards 保存对象，并记录当前别名指向。在测试域演练 Reindex、别名切换和恢复，确认 Dashboards 保存操作受影响的时长，观察业务索引的读写延迟和错误率。</li>
+        <li><strong>在 2.19 上重建。</strong>对有权限处理的不兼容索引，按第 8.2 节创建目标索引并执行 Reindex。在开始复制前冻结保存对象变更，直到别名切换完成。切换前检查 Reindex 结果、文档数量和目标索引创建版本，再按实际配置切换 Dashboards 使用的别名。</li>
+        <li><strong>验证后重新预检。</strong>逐租户检查看板、可视化和保存对象的读取与写入。验证通过后，确认旧物理索引已无依赖且可以从备份恢复，再清理仍阻塞升级的旧索引。重跑 3.x 升级预检查，确认通过后再发起升级。</li>
+        <li><strong>处理自助阻塞。</strong>若索引访问、Reindex 或别名切换受权限或服务限制，向 AWS Support 提供域标识、升级预检查结果和受影响索引清单，确认可行的处理方式、变更影响和回退步骤。</li>
+      </ol>
     </section>
 
     <section id="wait-ism">
@@ -733,6 +744,7 @@ POST _reindex?wait_for_completion=false&amp;requests_per_second=500
         <thead><tr><th>风险</th><th>影响</th><th>缓解措施</th></tr></thead>
         <tbody>
           <tr><td>遗漏旧隐藏/关闭索引</td><td>3.7 预检查失败，计划延期</td><td>使用 expand_wildcards=all 盘点；以 AWS 预检查做第二道门。</td></tr>
+          <tr><td>遗留旧版 <code>.kibana*</code> 索引</td><td>3.7 预检查失败，Dashboards 保存对象迁移受阻</td><td>在 2.19 盘点全局及各租户索引，按 <a href="#legacy-kibana">6.6 节</a>处理并重新预检。</td></tr>
           <tr><td>ISM 未实际删除</td><td>方案 A 等待后仍无法升级</td><td>逐索引记录 policy、状态和预计日期；报警 failed/retrying；保留方案 B 兜底。</td></tr>
           <tr><td>客户端依赖兼容模式</td><td>3.7 后写入或监控中断</td><td>在 1.3/2.19 阶段完成 OpenSearch 化；3.7 测试域全链路压测。</td></tr>
           <tr><td>Reindex 资源争用</td><td>查询延迟和拒绝上升</td><td>小流量标定、限速、低峰运行、串行大索引、必要时临时扩容。</td></tr>
@@ -781,7 +793,7 @@ POST _reindex?wait_for_completion=false&amp;requests_per_second=500
     <section id="references">
       <h2 class="section-title">15. 参考资料</h2>
       <ol class="sources">
-        <li><a href="https://docs.aws.amazon.com/opensearch-service/latest/developerguide/version-migration.html">AWS：Upgrading Amazon OpenSearch Service domains</a> - 支持升级路径、升级前检查、回退限制和 3.x 索引要求。</li>
+        <li><a href="https://docs.aws.amazon.com/opensearch-service/latest/developerguide/version-migration.html">AWS：Upgrading Amazon OpenSearch Service domains</a> - 支持升级路径、升级前检查、回退限制、3.x 索引要求及不兼容索引和 Dashboards 别名问题的处理。</li>
         <li><a href="https://docs.aws.amazon.com/opensearch-service/latest/developerguide/handling-errors.html">AWS：Handling errors in Amazon OpenSearch Service</a> - 升级校验常见阻断项和处理方向。</li>
         <li><a href="https://docs.aws.amazon.com/opensearch-service/latest/developerguide/managedomains-snapshots.html">AWS：Creating index snapshots in Amazon OpenSearch Service</a> - 自动/手工快照、恢复和权限。</li>
         <li><a href="https://docs.aws.amazon.com/opensearch-service/latest/developerguide/ism.html">AWS：Index State Management in Amazon OpenSearch Service</a> - ISM 支持和托管服务注意事项。</li>
